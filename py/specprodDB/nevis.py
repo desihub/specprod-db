@@ -739,15 +739,17 @@ class Fiberassign(SchemaMixin, Base):
         for column in cls.__table__.columns:
             if column.name == 'id':
                 if tileid is None:
-                    id0 = (data['LOCATION'][row_index].base.astype(np.int64) << 32) | data['TILEID'][row_index].base.astype(np.int64)
+                    if 'TILEID' in data.colnames:
+                        id0 = (data['LOCATION'][row_index].base.astype(np.int64) << 32) | data['TILEID'][row_index].base.astype(np.int64)
+                    else:
+                        id0 = (data['LOCATION'][row_index].base.astype(np.int64) << 32) | default_columns['tileid']
                 else:
                     id0 = (data['LOCATION'][row_index].base.astype(np.int64) << 32) | tileid
                 data_column = [(i0 << 64) | i1 for i0, i1 in zip(id0.tolist(), data['TARGETID'][row_index].tolist())]
-            elif column.name == 'tileid':
-                if tileid is None:
-                    data_column = data[column.name.upper()][row_index].tolist()
-                else:
-                    data_column = [tileid]*len(row_index)
+            elif column.name == 'tileid' and tileid is not None:
+                data_column = [tileid]*len(row_index)
+            elif column.name in default_columns and column.name.upper() not in data.colnames:
+                data_column = [default_columns[column.name]]*len(row_index)
             elif column.name == 'plate_ra' and 'PLATE_RA' not in data.colnames:
                 # This will usually be ignored, because plate_ra is not necessarily a database column.
                 data_column = data['TARGET_RA'][row_index].tolist()
