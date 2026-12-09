@@ -508,11 +508,12 @@ def find_files(specprod, config, options):
     # Test that all files are present.
     #
     for key in filepaths:
-        if filepaths[key] is not None:
-            if isinstance(filepaths[key], list):
-                all_there = all([os.path.exists(f) for f in filepaths[key]])
-            else:
-                all_there = os.path.exists(filepaths[key])
+        if key == 'missing':
+            all_there = True
+        elif isinstance(filepaths[key], list):
+            all_there = all([os.path.exists(f) for f in filepaths[key]])
+        else:
+            all_there = os.path.exists(filepaths[key])
         if not all_there:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT),
                                     key)
