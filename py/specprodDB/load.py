@@ -34,6 +34,7 @@ from .util import (common_options, parse_pgpass, checkgzip, no_sky)
 engine = None
 dbSession = scoped_session(sessionmaker())
 schemamodule = None
+_missing_photometry = None
 
 
 def upsert(rows, do_nothing=False):
@@ -68,7 +69,7 @@ def upsert(rows, do_nothing=False):
     return stmt
 
 
-def deduplicate_targetid(data):
+def deduplicate_targetid(data, missing=None):
     """Find targetphot rows that are not already loaded into the Photometry
     table *and* resolve any duplicate TARGETID.
 
@@ -76,33 +77,44 @@ def deduplicate_targetid(data):
     ----------
     data : :class:`astropy.table.Table`
         The initial data read from the file.
+    missing : :class:`str`, optional
+        If set, obtain missing TARGETID from this file.
 
     Returns
     -------
     :class:`numpy.ndarray`
         An array of rows that are safe to load.
     """
-    rows = dbSession.query(schemamodule.Photometry.targetid,
-                           schemamodule.Photometry.ls_id).order_by(schemamodule.Photometry.targetid).all()
-    loaded_targetid = Table()
-    loaded_targetid['TARGETID'] = np.array([r[0] for r in rows])
-    loaded_targetid['LS_ID'] = np.array([r[1] for r in rows])
-    #
-    # Find TARGETIDs that do not exist in Photometry
-    #
-    j = join(data['TARGETID', 'RELEASE'], loaded_targetid, join_type='left', keys='TARGETID')
+    global _missing_photometry
+    log = get_logger()
     load_rows = np.zeros((len(data),), dtype=bool)
-    try:
-        load_targetids = j['TARGETID'][j['LS_ID'].mask]
-    except AttributeError:
+    if missing is None:
+        rows = dbSession.query(schemamodule.Photometry.targetid,
+                               schemamodule.Photometry.ls_id).order_by(schemamodule.Photometry.targetid).all()
+        loaded_targetid = Table()
+        loaded_targetid['TARGETID'] = np.array([r[0] for r in rows])
+        loaded_targetid['LS_ID'] = np.array([r[1] for r in rows])
         #
-        # This means *every* TARGETID is already loaded.
+        # Find TARGETIDs that do not exist in Photometry
         #
-        pass
+        j = join(data['TARGETID', 'RELEASE'], loaded_targetid, join_type='left', keys='TARGETID')
+        try:
+            load_targetids = j['TARGETID'][j['LS_ID'].mask]
+        except AttributeError:
+            #
+            # This means *every* TARGETID is already loaded.
+            #
+            load_targetids = list()
     else:
-        unique_targetid, targetid_index = np.unique(data['TARGETID'].data, return_index=True)
-        for t in load_targetids:
-            load_rows[targetid_index[unique_targetid == t]] = True
+        if _missing_photometry is None:
+            log.debug("_missing_photometry = Table.read('%s', hdu='TARGETPHOT')",
+                      missing)
+            _missing_photometry = Table.read(missing, hdu='TARGETPHOT')
+        in_missing = np.isin(data['TARGETID'], _missing_photometry['TARGETID'])
+        load_targetids = data['TARGETID'][in_missing]
+    unique_targetid, targetid_index = np.unique(data['TARGETID'].data, return_index=True)
+    for t in load_targetids:
+        load_rows[targetid_index[unique_targetid == t]] = True
     return load_rows
 
 
@@ -418,6 +430,7 @@ def find_files(specprod, config, options):
     else:
         tiles_type = 'fits'
     filepaths = dict()
+    filepaths['missing'] = None
     filepaths['tile'] = os.path.join(options.datapath, 'spectro', 'redux',
                                      specprod, f'tiles-{specprod}.{tiles_type}')
     filepaths['exposure'] = os.path.join(options.datapath, 'spectro', 'redux',
@@ -447,6 +460,12 @@ def find_files(specprod, config, options):
                                                          specprod, photometry_version,
                                                          'potential-targets',
                                                          'targetphot-potential-*.fits'))
+        missing_photometry_file = os.path.join(options.datapath, 'vac', release,
+                                               'lsdr9-photometry', specprod,
+                                               photometry_version, 'ancillary',
+                                               f'targetphot-potential-missing-{specprod}.fits')
+        if os.path.exists(missing_photometry_file):
+            filepaths['missing'] = missing_photometry_file
         rsv = config[specprod]['redshift'].split('/')
         if len(rsv) == 2:
             redshift_type, redshift_version = rsv[0], rsv[1]
@@ -611,7 +630,7 @@ def main():
                'targetphot': [{'filepaths': file_data['target'],
                                'tcls': schemamodule.Photometry,
                                'hdu': 'TARGETPHOT',
-                               'row_filter': deduplicate_targetid,
+                               'row_filter': lambda data: deduplicate_targetid(data, missing=file_data['missing']),
                                'q3c': 'ra',
                                'chunksize': chunksize
                                }],
