@@ -330,9 +330,10 @@ def main():
     #
     # Step 3: split very large files into easily-digestible chunks
     #
-    if options.zcatalog:
-        split_files = ('ztile', 'zpix')
-    else:
-        split_files = ('photometry', 'target', 'fiberassign', 'ztile', 'zpix')
-    split_load(specprod, split_files, options.output, overwrite=options.overwrite)
+    if options.split:
+        if options.zcatalog:
+            split_files = ('ztile', 'zpix')
+        else:
+            split_files = ('photometry', 'target', 'fiberassign', 'ztile', 'zpix')
+        split_load(specprod, split_files, options.output, overwrite=options.overwrite)
     return 0
