@@ -109,8 +109,9 @@ def deduplicate_targetid(data, missing=None):
         if _missing_photometry is None:
             log.debug("_missing_photometry = Table.read('%s', hdu='TARGETPHOT')",
                       missing)
-            _missing_photometry = Table.read(missing, hdu='TARGETPHOT')
-        in_missing = np.isin(data['TARGETID'], _missing_photometry['TARGETID'])
+            _missing_photometry_table = Table.read(missing, hdu='TARGETPHOT')
+            _missing_photometry = _missing_photometry_table['TARGETID'].data
+        in_missing = np.isin(data['TARGETID'], _missing_photometry)
         load_targetids = data['TARGETID'][in_missing]
     unique_targetid, targetid_index = np.unique(data['TARGETID'].data, return_index=True)
     for t in load_targetids:
