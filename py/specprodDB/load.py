@@ -481,17 +481,23 @@ def find_files(specprod, config, options):
             filepaths['zpix'] = os.path.join(redshift_dir, f'zall-pix-{specprod}.fits')
             filepaths['ztile'] = os.path.join(redshift_dir, f'zall-tilecumulative-{specprod}.fits')
             if not os.path.exists(filepaths['zpix']):
-                log.warning("%s not found, will use individual survey-program files.", filepaths['zpix'])
-                if redshift_version == 'v2':
-                    filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, '*', 'zpix-*.fits'))
-                else:
-                    filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, 'zpix-*.fits'))
+                log.warning("%s not found, will look for chunked zall-pix files.", filepaths['zpix'])
+                filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, f'zall-pix-{specprod}.*.fits'))
+                if len(filepaths['zpix']) == 0:
+                    log.warning("Chunked zall-pix files not found, will use individual survey-program files.")
+                    if redshift_version == 'v2':
+                        filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, '*', 'zpix-*.fits'))
+                    else:
+                        filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, 'zpix-*.fits'))
             if not os.path.exists(filepaths['ztile']):
-                log.warning("%s not found, will use individual survey-program files.", filepaths['ztile'])
-                if redshift_version == 'v2':
-                    filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, '*', 'ztile-*-cumulative.fits'))
-                else:
-                    filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, 'ztile-*-cumulative.fits'))
+                log.warning("%s not found, will look for chunnked ztile-cumulative files.", filepaths['ztile'])
+                filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, f'zall-tilecumulative-{specprod}.*.fits'))
+                if len(filepaths['ztile']) == 0:
+                    log.warning("Chunked zall-tilecumulative files not found, will use individual survey-program files.")
+                    if redshift_version == 'v2':
+                        filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, '*', 'ztile-*-cumulative.fits'))
+                    else:
+                        filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, 'ztile-*-cumulative.fits'))
         elif redshift_type == 'zcat':
             redshift_dir = os.path.join(options.datapath, 'vac', release, 'zcat', specprod)
             filepaths['zpix'] = os.path.join(redshift_dir, redshift_version, f'zall-pix-{release}-vac.fits')
