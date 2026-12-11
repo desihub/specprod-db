@@ -61,7 +61,7 @@ column_sources = {'photometry': {'base': ['TARGETID', 'RA', 'DEC'],  # RA, DEC w
                                      'COADD_NUMEXP', 'COADD_EXPTIME', 'COADD_NUMNIGHT', 'COADD_NUMTILE',
                                      'SV_NSPEC', 'SV_PRIMARY', 'MAIN_NSPEC', 'MAIN_PRIMARY',
                                      'ZCAT_NSPEC', 'ZCAT_PRIMARY', 'LASTNIGHT',
-                                     'MIN_MJD', 'MEAN_MJD', 'MAX_MJD'],
+                                     'MIN_MJD', 'MEAN_MJD', 'MAX_MJD', 'GOOD_SPEC'],
                             'extra': ['COEFF', 'NPIXELS', 'NCOEFF', 'MEAN_DELTA_X', 'RMS_DELTA_X',
                                       'MEAN_DELTA_Y', 'RMS_DELTA_Y', 'MEAN_FIBER_RA', 'STD_FIBER_RA',
                                       'MEAN_FIBER_DEC', 'STD_FIBER_DEC', 'MEAN_PSF_TO_FIBER_SPECFLUX',
@@ -124,6 +124,10 @@ def get_options():
                       help="Write files to DIR (default %(default)s).")
     prsr.add_argument('-o', '--overwrite', action='store_true',
                       help='Overwrite any existing files.')
+    prsr.add_argument('-s', '--split', action='store_true',
+                      help="Divide the final files into chunks.")
+    prsr.add_argument('-z', '--zcatalog-only', action='store_true', dest='zcatalog',
+                      help='Only merge redshift catalogs (zall).')
     options = prsr.parse_args()
     return options
 
@@ -242,7 +246,11 @@ def main():
                 itiles = tiles_catalog['TILEID'].argsort()
                 assert (observed_tiles == tiles_catalog['TILEID'][itiles]).all()
             if spec == ztile_file:
-                for merge_catalog in ('photometry', 'target', 'fiberassign', 'ztile'):
+                if options.zcatalog:
+                    merge_catalogs = ('ztile', )
+                else:
+                    merge_catalogs = ('photometry', 'target', 'fiberassign', 'ztile')
+                for merge_catalog in merge_catalogs:
                     log.info('merge_catalog = "%s"', merge_catalog)
                     for column in column_sources[merge_catalog][sub]:
                         log.debug('column = "%s"', column)
@@ -286,6 +294,8 @@ def main():
         missing_final = list(column_sources.keys())
     if missing_final:
         for table in missing_final:
+            if options.zcatalog and table not in ('ztile', 'zpix'):
+                continue
             table_file = os.path.join(options.output, f"{specprod}.{table}.temp.fits")
             log.info(table_file)
             with fits.open(table_file, character_as_bytes=True) as hdulist:
@@ -320,8 +330,10 @@ def main():
     #
     # Step 3: split very large files into easily-digestible chunks
     #
-    split_load(specprod,
-               ('photometry', 'target', 'fiberassign', 'ztile', 'zpix'),
-               options.output,
-               overwrite=options.overwrite)
+    if options.split:
+        if options.zcatalog:
+            split_files = ('ztile', 'zpix')
+        else:
+            split_files = ('photometry', 'target', 'fiberassign', 'ztile', 'zpix')
+        split_load(specprod, split_files, options.output, overwrite=options.overwrite)
     return 0

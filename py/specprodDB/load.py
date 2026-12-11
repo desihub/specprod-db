@@ -27,6 +27,8 @@ from desiutil import __version__ as desiutil_version
 from desiutil.iers import freeze_iers
 from desiutil.log import get_logger, DEBUG, INFO
 
+from desispec.io import findfile
+
 from . import __version__ as specprodDB_version
 from .util import (common_options, parse_pgpass, checkgzip, no_sky)
 
@@ -34,6 +36,7 @@ from .util import (common_options, parse_pgpass, checkgzip, no_sky)
 engine = None
 dbSession = scoped_session(sessionmaker())
 schemamodule = None
+_missing_photometry = None
 
 
 def upsert(rows, do_nothing=False):
@@ -68,7 +71,7 @@ def upsert(rows, do_nothing=False):
     return stmt
 
 
-def deduplicate_targetid(data):
+def deduplicate_targetid(data, missing=None):
     """Find targetphot rows that are not already loaded into the Photometry
     table *and* resolve any duplicate TARGETID.
 
@@ -76,33 +79,45 @@ def deduplicate_targetid(data):
     ----------
     data : :class:`astropy.table.Table`
         The initial data read from the file.
+    missing : :class:`str`, optional
+        If set, obtain missing TARGETID from this file.
 
     Returns
     -------
     :class:`numpy.ndarray`
         An array of rows that are safe to load.
     """
-    rows = dbSession.query(schemamodule.Photometry.targetid,
-                           schemamodule.Photometry.ls_id).order_by(schemamodule.Photometry.targetid).all()
-    loaded_targetid = Table()
-    loaded_targetid['TARGETID'] = np.array([r[0] for r in rows])
-    loaded_targetid['LS_ID'] = np.array([r[1] for r in rows])
-    #
-    # Find TARGETIDs that do not exist in Photometry
-    #
-    j = join(data['TARGETID', 'RELEASE'], loaded_targetid, join_type='left', keys='TARGETID')
+    global _missing_photometry
+    log = get_logger()
     load_rows = np.zeros((len(data),), dtype=bool)
-    try:
-        load_targetids = j['TARGETID'][j['LS_ID'].mask]
-    except AttributeError:
+    if missing is None:
+        rows = dbSession.query(schemamodule.Photometry.targetid,
+                               schemamodule.Photometry.ls_id).order_by(schemamodule.Photometry.targetid).all()
+        loaded_targetid = Table()
+        loaded_targetid['TARGETID'] = np.array([r[0] for r in rows])
+        loaded_targetid['LS_ID'] = np.array([r[1] for r in rows])
         #
-        # This means *every* TARGETID is already loaded.
+        # Find TARGETIDs that do not exist in Photometry
         #
-        pass
+        j = join(data['TARGETID', 'RELEASE'], loaded_targetid, join_type='left', keys='TARGETID')
+        try:
+            load_targetids = j['TARGETID'][j['LS_ID'].mask]
+        except AttributeError:
+            #
+            # This means *every* TARGETID is already loaded.
+            #
+            load_targetids = list()
     else:
-        unique_targetid, targetid_index = np.unique(data['TARGETID'].data, return_index=True)
-        for t in load_targetids:
-            load_rows[targetid_index[unique_targetid == t]] = True
+        if _missing_photometry is None:
+            log.debug("_missing_photometry = Table.read('%s', hdu='TARGETPHOT')",
+                      missing)
+            _missing_photometry_table = Table.read(missing, hdu='TARGETPHOT')
+            _missing_photometry = _missing_photometry_table['TARGETID'].data
+        in_missing = np.isin(data['TARGETID'], _missing_photometry)
+        load_targetids = data['TARGETID'][in_missing]
+    unique_targetid, targetid_index = np.unique(data['TARGETID'].data, return_index=True)
+    for t in load_targetids:
+        load_rows[targetid_index[unique_targetid == t]] = True
     return load_rows
 
 
@@ -418,6 +433,7 @@ def find_files(specprod, config, options):
     else:
         tiles_type = 'fits'
     filepaths = dict()
+    filepaths['missing'] = None
     filepaths['tile'] = os.path.join(options.datapath, 'spectro', 'redux',
                                      specprod, f'tiles-{specprod}.{tiles_type}')
     filepaths['exposure'] = os.path.join(options.datapath, 'spectro', 'redux',
@@ -437,9 +453,22 @@ def find_files(specprod, config, options):
                                                          'potential-targets', 'tractorphot',
                                                          'tractorphot*.fits'))
         if target_summary:
-            filepaths['target'] = os.path.join(options.datapath, 'vac', release, 'lsdr9-photometry', specprod, photometry_version, 'potential-targets', f'targetphot-potential-{specprod}.fits')
+            filepaths['target'] = os.path.join(options.datapath, 'vac', release,
+                                               'lsdr9-photometry', specprod,
+                                               photometry_version, 'potential-targets',
+                                               f'targetphot-potential-{specprod}.fits')
         else:
-            filepaths['target'] = glob.glob(os.path.join(options.datapath, 'vac', release, 'lsdr9-photometry', specprod, photometry_version, 'potential-targets', 'targetphot-potential-*.fits'))
+            filepaths['target'] = glob.glob(os.path.join(options.datapath, 'vac',
+                                                         release, 'lsdr9-photometry',
+                                                         specprod, photometry_version,
+                                                         'potential-targets',
+                                                         'targetphot-potential-*.fits'))
+        missing_photometry_file = os.path.join(options.datapath, 'vac', release,
+                                               'lsdr9-photometry', specprod,
+                                               photometry_version, 'ancillary',
+                                               f'targetphot-potential-missing-{specprod}.fits')
+        if os.path.exists(missing_photometry_file):
+            filepaths['missing'] = missing_photometry_file
         rsv = config[specprod]['redshift'].split('/')
         if len(rsv) == 2:
             redshift_type, redshift_version = rsv[0], rsv[1]
@@ -455,17 +484,23 @@ def find_files(specprod, config, options):
             filepaths['zpix'] = os.path.join(redshift_dir, f'zall-pix-{specprod}.fits')
             filepaths['ztile'] = os.path.join(redshift_dir, f'zall-tilecumulative-{specprod}.fits')
             if not os.path.exists(filepaths['zpix']):
-                log.warning("%s not found, will use individual survey-program files.")
-                if redshift_version == 'v2':
-                    filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, '*', f'zpix-*.fits'))
-                else:
-                    filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, f'zpix-*.fits'))
+                log.warning("%s not found, will look for chunked zall-pix files.", filepaths['zpix'])
+                filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, f'zall-pix-{specprod}.*.fits'))
+                if len(filepaths['zpix']) == 0:
+                    log.warning("Chunked zall-pix files not found, will use individual survey-program files.")
+                    if redshift_version == 'v2':
+                        filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, '*', 'zpix-*.fits'))
+                    else:
+                        filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, 'zpix-*.fits'))
             if not os.path.exists(filepaths['ztile']):
-                log.warning("%s not found, will use individual survey-program files.")
-                if redshift_version == 'v2':
-                    filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, '*', f'ztile-*-cumulative.fits'))
-                else:
-                    filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, f'ztile-*-cumulative.fits'))
+                log.warning("%s not found, will look for chunked ztile-cumulative files.", filepaths['ztile'])
+                filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, f'zall-tilecumulative-{specprod}.*.fits'))
+                if len(filepaths['ztile']) == 0:
+                    log.warning("Chunked zall-tilecumulative files not found, will use individual survey-program files.")
+                    if redshift_version == 'v2':
+                        filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, '*', 'ztile-*-cumulative.fits'))
+                    else:
+                        filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, 'ztile-*-cumulative.fits'))
         elif redshift_type == 'zcat':
             redshift_dir = os.path.join(options.datapath, 'vac', release, 'zcat', specprod)
             filepaths['zpix'] = os.path.join(redshift_dir, redshift_version, f'zall-pix-{release}-vac.fits')
@@ -475,17 +510,20 @@ def find_files(specprod, config, options):
             filepaths['zpix'] = 'Daily loads are not meant to include Healpix redshifts.'
             filepaths['ztile'] = 'Only cumulative redshifts are needed for daily loads.'
         else:
-            raise ValueError("Unsupported redshift catalog type: '%s'!", redshift_type)
+            log.critical("Unsupported redshift catalog type: '%s'!", redshift_type)
+            raise ValueError(f"Unsupported redshift catalog type: '{redshift_type}'!")
         filepaths['fiberassign'] = None
     #
     # Test that all files are present.
     #
     for key in filepaths:
-        if filepaths[key] is not None:
-            if isinstance(filepaths[key], list):
-                all_there = all([os.path.exists(f) for f in filepaths[key]])
-            else:
-                all_there = os.path.exists(filepaths[key])
+        if key == 'missing' or (key == 'fiberassign' and not options.zcatalog):
+            # These files are either optional, or assigned later.
+            all_there = True
+        elif isinstance(filepaths[key], list):
+            all_there = all([os.path.exists(f) for f in filepaths[key]])
+        else:
+            all_there = os.path.exists(filepaths[key])
         if not all_there:
             raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT),
                                     key)
@@ -603,7 +641,7 @@ def main():
                'targetphot': [{'filepaths': file_data['target'],
                                'tcls': schemamodule.Photometry,
                                'hdu': 'TARGETPHOT',
-                               'row_filter': deduplicate_targetid,
+                               'row_filter': lambda data: deduplicate_targetid(data, missing=file_data['missing']),
                                'q3c': 'ra',
                                'chunksize': chunksize
                                }],
@@ -612,13 +650,20 @@ def main():
                            'hdu': 'TARGETPHOT',
                            'chunksize': chunksize
                            }],
-               'redshift': [{'filepaths': file_data['ztile'],
-                             'tcls': schemamodule.Ztile,
-                             'hdu': 'ZCATALOG',
-                             'row_filter': no_sky,
-                             'chunksize': chunksize,
-                             'alternate_load': True,
-                             }],
+               'ztile': [{'filepaths': file_data['ztile'],
+                          'tcls': schemamodule.Ztile,
+                          'hdu': 'ZCATALOG',
+                          'row_filter': no_sky,
+                          'chunksize': chunksize,
+                          'alternate_load': True,
+                          }],
+               'zpix': [{'filepaths': file_data['zpix'],
+                         'tcls': schemamodule.Zpix,
+                         'hdu': 'ZCATALOG',
+                         'row_filter': no_sky,
+                         'chunksize': chunksize,
+                         'alternate_load': True
+                         }],
                'fiberassign': [{'filepaths': file_data['fiberassign'],
                                 'tcls': schemamodule.Fiberassign,
                                 'hdu': 'FIBERASSIGN',
@@ -632,14 +677,6 @@ def main():
                                 'row_filter': no_sky,
                                 'chunksize': chunksize
                                 }]}
-    if specprod != 'daily':
-        loaders['redshift'].append({'filepaths': file_data['zpix'],
-                                    'tcls': schemamodule.Zpix,
-                                    'hdu': 'ZCATALOG',
-                                    'row_filter': no_sky,
-                                    'chunksize': chunksize,
-                                    'alternate_load': True
-                                    })
     try:
         loader = loaders[options.load]
     except KeyError:
@@ -647,8 +684,8 @@ def main():
         close_db()
         return 1
     if options.add:
-        for l in loader:
-            l['use_upsert'] = True
+        for ld in loader:
+            ld['use_upsert'] = True
     #
     # Modifications for pre-generated files.
     #
@@ -656,32 +693,44 @@ def main():
         if options.load == 'fiberassign':
             del loader[0]['row_filter']
             del loader[1]
-        elif options.load == 'redshift':
+        elif options.load == 'ztile':
             del loader[0]['row_filter']
-            del loader[1]['row_filter']
+        elif options.load == 'zpix':
+            del loader[0]['row_filter']
         else:
             pass
     #
     # Find the tiles that need to be loaded. Not all fiberassign files are compressed!
     #
     if options.load == 'fiberassign' and loader[0]['filepaths'] is None:
-        fiberassign_search_dirs = [os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
-                                   os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', tiles_version),
-                                   os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
-                                   os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', tiles_version),
-                                   os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'branches', tiles_version)]
-        for d in fiberassign_search_dirs:
-            if os.path.isdir(d):
-                fiberassign_dir = d
-                log.info('Found fiberassign directory: %s.', fiberassign_dir)
-                break
-        try:
-            fiberassign_files = [checkgzip(os.path.join(fiberassign_dir, (f"{tileid[0]:06d}")[0:3], f"fiberassign-{tileid[0]:06d}.fits"))
-                                 for tileid in dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid)]
-        except FileNotFoundError:
+        fiberassign_tileids = dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid).all()
+        fiberassign_files, fiberassign_exist = tuple(zip([findfile('fiberassignsvn',
+                                                                   tile=tileid,
+                                                                   readonly=True,
+                                                                   return_exists=True)
+                                                           for tileid in fiberassign_tileids]))
+        if not all(fiberassign_exist):
             log.error("Some fiberassign files were not found!")
             close_db()
             return 1
+        #
+        # fiberassign_search_dirs = [os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
+        #                            os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', tiles_version),
+        #                            os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
+        #                            os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', tiles_version),
+        #                            os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'branches', tiles_version)]
+        # for d in fiberassign_search_dirs:
+        #     if os.path.isdir(d):
+        #         fiberassign_dir = d
+        #         log.info('Found fiberassign directory: %s.', fiberassign_dir)
+        #         break
+        # try:
+        #     fiberassign_files = [checkgzip(os.path.join(fiberassign_dir, (f"{tileid[0]:06d}")[0:3], f"fiberassign-{tileid[0]:06d}.fits"))
+        #                          for tileid in dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid)]
+        # except FileNotFoundError:
+        #     log.error("Some fiberassign files were not found!")
+        #     close_db()
+        #     return 1
         log.debug(fiberassign_files)
         for k in range(len(loader)):
             loader[k]['filepaths'] = fiberassign_files
@@ -691,17 +740,17 @@ def main():
     if options.load == 'exposures' and options.overwrite:
         load_versions(photometry_version, f"{redshift_type}/{redshift_version}",
                       release, specprod, tiles_version)
-    for l in loader:
-        tn = l['tcls'].__tablename__
-        loaded = dbSession.query(l['tcls']).count()
+    for ld in loader:
+        tn = ld['tcls'].__tablename__
+        loaded = dbSession.query(ld['tcls']).count()
         #
         # The targetphot stage adds to the existing photometry table.
         #
         if not options.add and loaded > 0 and options.load != 'targetphot':
             log.info("Loading appears to be complete on %s.", tn)
         else:
-            log.info("Loading %s from %s.", tn, str(l['filepaths']))
-            load_file(**l)
+            log.info("Loading %s from %s.", tn, str(ld['filepaths']))
+            load_file(**ld)
             log.info("Finished loading %s.", tn)
     if options.load == 'fiberassign':
         log.info("Consider running VACUUM FULL VERBOSE ANALYZE at this point.")
