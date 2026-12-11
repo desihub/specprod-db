@@ -27,6 +27,8 @@ from desiutil import __version__ as desiutil_version
 from desiutil.iers import freeze_iers
 from desiutil.log import get_logger, DEBUG, INFO
 
+from desispec.io import findfile
+
 from . import __version__ as specprodDB_version
 from .util import (common_options, parse_pgpass, checkgzip, no_sky)
 
@@ -700,23 +702,34 @@ def main():
     # Find the tiles that need to be loaded. Not all fiberassign files are compressed!
     #
     if options.load == 'fiberassign' and loader[0]['filepaths'] is None:
-        fiberassign_search_dirs = [os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
-                                   os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', tiles_version),
-                                   os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
-                                   os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', tiles_version),
-                                   os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'branches', tiles_version)]
-        for d in fiberassign_search_dirs:
-            if os.path.isdir(d):
-                fiberassign_dir = d
-                log.info('Found fiberassign directory: %s.', fiberassign_dir)
-                break
-        try:
-            fiberassign_files = [checkgzip(os.path.join(fiberassign_dir, (f"{tileid[0]:06d}")[0:3], f"fiberassign-{tileid[0]:06d}.fits"))
-                                 for tileid in dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid)]
-        except FileNotFoundError:
+        fiberassign_tileids = dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid).all()
+        fiberassign_files, fiberassign_exist = tuple(zip([findfile('fiberassignsvn',
+                                                                   tile=tileid,
+                                                                   readonly=True,
+                                                                   return_exists=True)
+                                                           for tileid in fiberassign_tileids]))
+        if not all(fiberassign_exist):
             log.error("Some fiberassign files were not found!")
             close_db()
             return 1
+        #
+        # fiberassign_search_dirs = [os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
+        #                            os.path.join(options.datapath, 'target', 'fiberassign', 'tiles', tiles_version),
+        #                            os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'tags', tiles_version),
+        #                            os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', tiles_version),
+        #                            os.path.join('/global/cfs/cdirs/desi', 'target', 'fiberassign', 'tiles', 'branches', tiles_version)]
+        # for d in fiberassign_search_dirs:
+        #     if os.path.isdir(d):
+        #         fiberassign_dir = d
+        #         log.info('Found fiberassign directory: %s.', fiberassign_dir)
+        #         break
+        # try:
+        #     fiberassign_files = [checkgzip(os.path.join(fiberassign_dir, (f"{tileid[0]:06d}")[0:3], f"fiberassign-{tileid[0]:06d}.fits"))
+        #                          for tileid in dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid)]
+        # except FileNotFoundError:
+        #     log.error("Some fiberassign files were not found!")
+        #     close_db()
+        #     return 1
         log.debug(fiberassign_files)
         for k in range(len(loader)):
             loader[k]['filepaths'] = fiberassign_files
