@@ -493,7 +493,7 @@ def find_files(specprod, config, options):
                     else:
                         filepaths['zpix'] = glob.glob(os.path.join(redshift_dir, 'zpix-*.fits'))
             if not os.path.exists(filepaths['ztile']):
-                log.warning("%s not found, will look for chunnked ztile-cumulative files.", filepaths['ztile'])
+                log.warning("%s not found, will look for chunked ztile-cumulative files.", filepaths['ztile'])
                 filepaths['ztile'] = glob.glob(os.path.join(redshift_dir, f'zall-tilecumulative-{specprod}.*.fits'))
                 if len(filepaths['ztile']) == 0:
                     log.warning("Chunked zall-tilecumulative files not found, will use individual survey-program files.")
@@ -517,7 +517,8 @@ def find_files(specprod, config, options):
     # Test that all files are present.
     #
     for key in filepaths:
-        if key == 'missing':
+        if key == 'missing' or (key == 'fiberassign' and not options.zcatalog):
+            # These files are either optional, or assigned later.
             all_there = True
         elif isinstance(filepaths[key], list):
             all_there = all([os.path.exists(f) for f in filepaths[key]])
