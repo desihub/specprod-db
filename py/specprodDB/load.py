@@ -708,7 +708,7 @@ def main():
                                                                    tile=tileid,
                                                                    readonly=True,
                                                                    return_exists=True)
-                                                           for tileid in fiberassign_tileids]))
+                                                          for tileid in fiberassign_tileids]))
         if not all(fiberassign_exist):
             log.error("Some fiberassign files were not found!")
             close_db()
