@@ -704,11 +704,11 @@ def main():
     #
     if options.load == 'fiberassign' and loader[0]['filepaths'] is None:
         fiberassign_tileids = dbSession.query(schemamodule.Tile.tileid).order_by(schemamodule.Tile.tileid).all()
-        fiberassign_files, fiberassign_exist = tuple(zip([findfile('fiberassignsvn',
-                                                                   tile=tileid,
-                                                                   readonly=True,
-                                                                   return_exists=True)
-                                                          for tileid in fiberassign_tileids]))
+        fiberassign_files, fiberassign_exist = tuple(zip(*[findfile('fiberassignsvn',
+                                                                    tile=tileid[0],
+                                                                    readonly=True,
+                                                                    return_exists=True)
+                                                           for tileid in fiberassign_tileids]))
         if not all(fiberassign_exist):
             log.error("Some fiberassign files were not found!")
             close_db()
