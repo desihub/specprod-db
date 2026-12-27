@@ -221,8 +221,12 @@ def main():
     # Step 1: rearrange columns and remove sky spectra.
     #
     rearrange_files = list()
-    if any([table in missing_intermediate for table in ('photometry', 'target', 'fiberassign', 'ztile')]):
-        rearrange_files.append(ztile_file)
+    if options.zcatalog:
+        if 'ztile' in missing_intermediate:
+            rearrange_files.append(ztile_file)
+    else:
+        if any([table in missing_intermediate for table in ('photometry', 'target', 'fiberassign', 'ztile')]):
+            rearrange_files.append(ztile_file)
     if 'zpix' in missing_intermediate:
         rearrange_files.append(zpix_file)
     if options.overwrite:
