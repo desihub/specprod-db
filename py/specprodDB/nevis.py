@@ -855,6 +855,7 @@ class Zpix(SchemaMixin, Base):
     z = Column(DOUBLE_PRECISION, index=True, nullable=False)  # zall, renamed z_best
     zerr = Column(REAL, nullable=False)  # zall, renamed zerr_best, type E
     zwarn = Column(Integer, index=True, nullable=False)  # zall, renamed zwarn_best, type J
+    zconf = Column(SmallInteger, nullable=False)  # zall, see z_conf
     chi2 = Column(REAL, nullable=False)  # zall, renamed chi2_best, type E
     coeff_0 = Column(REAL, nullable=False)  # zall-extra, type E
     coeff_1 = Column(REAL, nullable=False)  # zall-extra, type E
@@ -956,6 +957,7 @@ class Zpix(SchemaMixin, Base):
     min_mjd = Column(DOUBLE_PRECISION, nullable=False)  # zall
     mean_mjd = Column(DOUBLE_PRECISION, nullable=False)  # zall
     max_mjd = Column(DOUBLE_PRECISION, nullable=False)  # zall
+    good_spec = Column(Boolean, nullable=False)  # zall
 
     photometry = relationship("Photometry", back_populates="zpix_redshifts")
 
@@ -1000,7 +1002,8 @@ class Zpix(SchemaMixin, Base):
                            'sv_primary': False, 'main_primary': False, 'zcat_primary': False}
         best_columns = {'z': 'Z_BEST', 'zerr': 'ZERR_BEST', 'zwarn': 'ZWARN_BEST',
                         'chi2': 'CHI2_BEST', 'spectype': 'SPECTYPE_BEST',
-                        'subtype': 'SUBTYPE_BEST', 'deltachi2': 'DELTACHI2_BEST'}
+                        'subtype': 'SUBTYPE_BEST', 'deltachi2': 'DELTACHI2_BEST',
+                        'zconf': 'Z_CONF'}
         #
         # Reductions like guadalupe may not have the full set of target bitmasks
         #
@@ -1214,7 +1217,8 @@ class Ztile(SchemaMixin, Base):
                            'sv_primary': False, 'main_primary': False, 'zcat_primary': False}
         best_columns = {'z': 'Z_BEST', 'zerr': 'ZERR_BEST', 'zwarn': 'ZWARN_BEST',
                         'chi2': 'CHI2_BEST', 'spectype': 'SPECTYPE_BEST',
-                        'subtype': 'SUBTYPE_BEST', 'deltachi2': 'DELTACHI2_BEST'}
+                        'subtype': 'SUBTYPE_BEST', 'deltachi2': 'DELTACHI2_BEST',
+                        'zconf': 'Z_CONF'}
         check_columns = {'survey': survey, 'program': program,
                          'tileid': tileid, 'firstnight': night}
         for column in check_columns:
